@@ -67,6 +67,8 @@ dsh plugin --profile web add @restregular/dsh-filekit
 
 设置保存在浏览器 `localStorage`（`dsh-filekit.settings.v1`），按浏览器/设备生效。
 
+左侧设置导航里 FileKit 那一行的图标由插件自己提供：宿主 0.2.1 起有 `settings.section.icon` 槽位，插件按同一 `id` 注册 SVG 标记，宿主负责外层几何、选中态与配色。更早的宿主没有这个槽位，退回到 DOM 补丁（隐藏宿主的齿轮、在同一个 `_navIcon` 容器里放插件标记）。旧版本 0.2.9 及更早的实现把 `<path>` 直接写进了宿主的 `<span class="_navIcon">`——`<path>` 在 `<svg>` 之外是未知 HTML 元素、不渲染，同时宿主原有的 `<svg>` 又被清掉，于是那一行图标空白。0.2.10 修正。
+
 ## Agent 变更通知
 
 从界面发起写操作（新建、保存、重命名、移动、复制、删除、恢复、清空回收站）时，Host 会向该会话的 Agent 注入一条**不唤醒 Agent** 的上下文消息，例如：

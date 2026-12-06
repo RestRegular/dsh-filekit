@@ -3611,50 +3611,108 @@
       // Settings navigation icon
       // ------------------------------------------------------------------
 
-      // The shell hard-codes the settings navigation glyph by section id
-      // (`navIcon(id)` in ui-settings-general) and `settings.section` has no
-      // icon registration field, so a section with an unknown id only ever
-      // gets the generic gear. Keep the host's own <svg> box — geometry, row
-      // height and focus stay the host's — and swap its children for the
-      // plugin's folder+spark line mark, drawn on the host's 16-unit grid
-      // with the same 1.3 stroke. Selectors match the CSS-module suffix, so a
-      // hash change only means the mark stops applying, never a broken icon.
+      // The shell paints the settings navigation glyph from its own table,
+      // keyed by section id, and anything it does not know falls back to the
+      // generic gear. Two ways out, in this order:
+      //
+      //   1. the `settings.section.icon` slot — the supported path, where the
+      //      section supplies the mark for its own id and the shell keeps its
+      //      `<span class="_navIcon">` wrapper and active/inactive state;
+      //   2. a DOM patch for hosts that predate that slot: hide the shell's
+      //      gear and put the plugin mark beside it, inside the same
+      //      `<span class="_navIcon">` wrapper.
+      //
+      // The second path must never write into the wrapper `<span>`: `<path>`
+      // outside an `<svg>` is an unknown HTML element and paints nothing, and
+      // dropping the shell's `<svg>` leaves an empty row — that is exactly the
+      // blank FileKit icon this replaces.
       const NAV_ICON_NS = 'http://www.w3.org/2000/svg';
       const NAV_VIEW_BOX = '0 0 16 16';
-      const NAV_ICON_DOM = [
-        {
-          tag: 'path',
-          attrs: {
-            d: 'M2 4.53A1.53 1.53 0 0 1 3.53 3h2l1.34 1.33h5.6A1.53 1.53 0 0 1 14 5.87v5.6A1.53 1.53 0 0 1 12.47 13H3.53A1.53 1.53 0 0 1 2 11.47z',
-            fill: 'none',
-            stroke: 'currentColor',
-            'stroke-width': '1.3',
-            'stroke-linejoin': 'round',
-          },
-        },
-        {
-          tag: 'path',
-          attrs: {
-            d: 'M10.13 6.4l.5 1.37 1.37.5-1.37.5-.5 1.37-.5-1.37-1.37-.5 1.37-.5z',
-            fill: 'none',
-            stroke: 'currentColor',
-            'stroke-width': '1.3',
-            'stroke-linejoin': 'round',
-            'data-dsh-filekit-logo': '1',
-          },
-        },
-      ];
+      const NAV_STROKE = '1.3';
+      const NAV_FOLDER_D =
+        'M2 4.53A1.53 1.53 0 0 1 3.53 3h2l1.34 1.33h5.6A1.53 1.53 0 0 1 14 5.87v5.6A1.53 1.53 0 0 1 12.47 13H3.53A1.53 1.53 0 0 1 2 11.47z';
+      const NAV_SPARK_D = 'M10.13 6.4l.5 1.37 1.37.5-1.37.5-.5 1.37-.5-1.37-1.37-.5 1.37-.5z';
 
-      function navSvgNode(spec) {
-        const node = document.createElementNS(NAV_ICON_NS, spec.tag);
-        for (const [name, value] of Object.entries(spec.attrs ?? {})) node.setAttribute(name, value);
+      /** The plugin mark on the shell's 16-unit grid, 1.3 stroke like its own. */
+      function SettingsNavIcon({ size = 16 }) {
+        return h(
+          'svg',
+          {
+            width: size,
+            height: size,
+            viewBox: NAV_VIEW_BOX,
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: NAV_STROKE,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            'aria-hidden': true,
+            focusable: false,
+            'data-dsh-filekit-logo': '1',
+            style: { display: 'block', flex: 'none' },
+          },
+          h('path', { d: NAV_FOLDER_D }),
+          h('path', { d: NAV_SPARK_D }),
+        );
+      }
+
+      function navSvgNode(tag, d, extra) {
+        const node = document.createElementNS(NAV_ICON_NS, tag);
+        node.setAttribute('d', d);
+        node.setAttribute('fill', 'none');
+        node.setAttribute('stroke', 'currentColor');
+        node.setAttribute('stroke-width', NAV_STROKE);
+        node.setAttribute('stroke-linejoin', 'round');
+        for (const [name, value] of Object.entries(extra ?? {})) node.setAttribute(name, value);
         return node;
       }
 
-      function paintSettingsNavIcon(svg) {
-        if (svg.querySelector('[data-dsh-filekit-logo]') !== null) return;
-        svg.setAttribute('viewBox', NAV_VIEW_BOX);
-        svg.replaceChildren(...NAV_ICON_DOM.map(navSvgNode));
+      /**
+       * Paint the mark for a host without the `settings.section.icon` slot.
+       *
+       * The shell's `<svg>` belongs to React, so its children are left alone:
+       * the shell glyph is hidden and the plugin mark is inserted next to it,
+       * which keeps React's tree intact through every re-render. Returns false
+       * when the wrapper holds no `<svg>` to sit beside.
+       */
+      function paintSettingsNavIcon(host) {
+        if (host === null || host === undefined) return false;
+        const wrapper = host.tagName?.toLowerCase() === 'svg' ? host.parentNode : host;
+        if (wrapper === null || wrapper === undefined) return false;
+        const svgs = wrapper.querySelectorAll?.('svg') ?? [];
+        // Already ours: either the slot rendered the mark, or a previous pass
+        // did. A React re-render can recreate the shell glyph, so its hidden
+        // state is re-asserted on every pass rather than only on insertion.
+        const ours = [...svgs].find((svg) => svg.hasAttribute('data-dsh-filekit-logo'));
+        if (ours !== undefined) {
+          for (const svg of svgs) {
+            if (svg !== ours) svg.style.display = 'none';
+          }
+          return true;
+        }
+        const shell = [...svgs].find((svg) => svg.getAttribute('data-dsh-filekit-shell-icon') !== '1');
+        if (shell === undefined) return false;
+        const mark = document.createElementNS(NAV_ICON_NS, 'svg');
+        for (const [name, value] of Object.entries({
+          width: shell.getAttribute('width') ?? '16',
+          height: shell.getAttribute('height') ?? '16',
+          viewBox: NAV_VIEW_BOX,
+          fill: 'none',
+          stroke: 'currentColor',
+          'stroke-width': NAV_STROKE,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+          'aria-hidden': 'true',
+          'data-dsh-filekit-logo': '1',
+        })) {
+          mark.setAttribute(name, value);
+        }
+        mark.appendChild(navSvgNode('path', NAV_FOLDER_D));
+        mark.appendChild(navSvgNode('path', NAV_SPARK_D));
+        shell.setAttribute('data-dsh-filekit-shell-icon', '1');
+        shell.style.display = 'none';
+        shell.insertAdjacentElement('afterend', mark);
+        return true;
       }
 
       /** Give the "FileKit" settings navigation row the plugin line mark. */
@@ -4048,6 +4106,11 @@ body[data-ds-dark-theme]{--dsh-fk-dir:#f3bf4d;--dsh-fk-soft:rgb(247 201 72/.14)}
           { id: 'dsh-filekit', order: 22, label: () => t('settingsTitle') },
           FileKitSettings,
         );
+
+        // The same id gets the same mark in the settings navigation. The slot
+        // is a host feature; on a host that does not declare it the injection
+        // never fires and the DOM patch in `markSettingsNav` covers the row.
+        registerList('settings.section.icon', { id: 'dsh-filekit' }, SettingsNavIcon);
 
         // Transient feedback.
         registerList('shell.overlay', { id: 'filekit-toast', order: 90 }, ToastHost);
